@@ -350,6 +350,49 @@ def _seed_route(store, *, key="agent:main:telegram:dm:test-chat", updated_minute
     return key, entry
 
 
+@pytest.mark.parametrize(
+    ("platform", "chat_type", "chat_id", "parent", "allowed", "resets"),
+    [
+        ("discord", "group", "123456789012345678", None, ["123456789012345678"], True),
+        ("discord", "group", "987654321012345678", None, ["123456789012345678"], False),
+        ("discord", "thread", "987654321012345678", "123456789012345678", ["123456789012345678"], False),
+        ("discord", "thread", "987654321012345678", "123456789012345678", ["987654321012345678"], True),
+        ("discord", "dm", "123456789012345678", None, ["123456789012345678"], False),
+        ("telegram", "group", "123456789012345678", None, ["123456789012345678"], False),
+        ("discord", "group", "123456789012345678", None, [], False),
+        ("discord", "group", "123456789012345678", None, None, False),
+        ("discord", "group", "123456789012345678", None, "123456789012345678", False),
+        ("discord", "group", "123456789012345678", None, ["123456789012345678", "#other"], False),
+    ],
+)
+def test_discord_channel_allowlist_scopes_reset_and_activity(
+    plugin, tmp_path, monkeypatch, platform, chat_type, chat_id, parent, allowed, resets,
+):
+    src_mod = _import_tree_module("gateway.session")
+    cfg = _import_tree_module("gateway.config")
+    source = src_mod.SessionSource(
+        platform=cfg.Platform(platform), chat_type=chat_type, chat_id=chat_id,
+        parent_chat_id=parent, thread_id=chat_id if parent else None,
+        guild_id=None if chat_type == "dm" else "111111111111111111", user_id="tester",
+    )
+    key = f"agent:main:{platform}:{chat_type}:{chat_id}"
+    store = _make_real_store(tmp_path)
+    key, old_entry = _seed_route(store, key=key, updated_minutes_ago=120)
+    gateway = _Gw(_session_key_for_source=lambda src: key)
+    policy = {"mode": "idle", "idle_minutes": 60, "discord_channel_ids": allowed}
+    monkeypatch.setattr(plugin, "_read_session_reset_policy", lambda profile: policy)
+    event = SimpleNamespace(source=source, internal=False)
+
+    # An unlisted channel must not even enter the route lookup (and thus cannot
+    # stamp the activity clock, read the previous transcript or reset the route).
+    with mock.patch.object(plugin, "_lookup_entry", wraps=plugin._lookup_entry) as lookup:
+        assert _run(plugin._maybe_reset(event, gateway, store)) is None
+        assert lookup.called is resets
+    entry = store.lookup_by_session_key(key)
+    assert (entry is not old_entry) is resets
+    assert entry.is_fresh_reset is resets
+
+
 def test_maybe_reset_store_fallback_calls_real_reset_session(plugin, tmp_path, hook_recorder):
     """Degraded path (gateway double has no reset funnel): a bare store rotation
     PLUS what the plugin surface can reach — the delegation interrupt and the
@@ -1075,6 +1118,9 @@ def test_reset_notice_is_opt_in_and_sent_to_the_originating_topic(
         setattr(gateway, name, getattr(runner, name).__get__(gateway))
     gateway._is_telegram_dm_topic_target = runner._is_telegram_dm_topic_target
 
+    # Newer gateway ingress prefetches the authorization profile; this
+    # single-profile stand-in authorizes directly and needs no prefetch.
+    gateway._authorization_home_for_source = lambda source: None
     gateway._scale_to_zero_note_real_inbound = lambda: None
     gateway._admit_bot_message_for_source = lambda source: True
     gateway._admit_bot_chain = lambda event: True

@@ -222,6 +222,27 @@ def _read_session_reset_policy(profile: Optional[str]) -> Optional[Dict[str, Any
         return None
 
 
+def _policy_applies_to_source(policy: Dict[str, Any], source: Any) -> bool:
+    """An explicit allowlist limits the policy to exact Discord guild routes."""
+    if "discord_channel_ids" not in policy:
+        return True  # Preserve the upstream profile-wide policy when omitted.
+
+    ids = policy["discord_channel_ids"]
+    if not isinstance(ids, list) or any(
+        not isinstance(channel_id, str) or not re.fullmatch(r"[1-9][0-9]{16,19}", channel_id)
+        for channel_id in ids
+    ):
+        return False  # Invalid config must never fall back to profile-wide resets.
+
+    platform = getattr(source, "platform", None)
+    return (
+        getattr(platform, "value", platform) == "discord"
+        and getattr(source, "chat_type", None) in ("group", "thread")
+        and bool(getattr(source, "guild_id", None))
+        and getattr(source, "chat_id", None) in ids
+    )
+
+
 def _parse_iso(value: Any) -> Optional[datetime]:
     if isinstance(value, datetime):
         return value
@@ -604,7 +625,7 @@ async def _maybe_reset(event: Any, gateway: Any, session_store: Any,
 
     profile = getattr(source, "profile", None)
     policy = _read_session_reset_policy(profile)
-    if not policy:
+    if not policy or not _policy_applies_to_source(policy, source):
         return None
     key = _resolve_session_key(gateway, source, session_key)
     entry = _lookup_entry(session_store, key)

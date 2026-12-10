@@ -86,6 +86,25 @@ session_reset:
 `mode: none` or an absent block disables the plugin entirely (no reset, no log
 noise).
 
+### Discord channel allowlist (fork)
+
+To use the policy only in specific Discord server channels, add their quoted
+channel IDs to the policy in the owning profile's `config.yaml`:
+
+```yaml
+session_reset:
+  mode: idle
+  idle_minutes: 60
+  discord_channel_ids:
+    - "123456789012345678"
+```
+
+The first inbound message after 60 minutes of inactivity starts a fresh session
+in a listed channel. Discord threads use their own exact IDs and do not inherit
+the parent channel's policy. Other channels, DMs and platforms are untouched,
+including their activity clocks. An empty or malformed list applies nowhere;
+omitting `discord_channel_ids` preserves the upstream profile-wide behavior.
+
 The following example enables optional settings:
 
 ```yaml
